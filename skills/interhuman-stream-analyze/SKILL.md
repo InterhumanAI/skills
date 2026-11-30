@@ -286,6 +286,7 @@ Errors arrive as `error` envelopes (`data.code`, `data.message`, `data.link`, `d
 | `ih6003` / `ih6004` (close `1001`) | Closed | Idle timeout / maximum session duration. Open a new session. |
 | `ih6005` (close `1001`), `ih6006` | Closed / a warning | The server is restarting. Reconnect when the close arrives. |
 | `ih6007` | A notice | A chunk could not be decoded. If it repeats and no analysis arrives, start a new session with a fresh recorder. |
+| `ih6011` | A notice | The WebM stream lost alignment: bytes were dropped or reordered between the recorder and the API, so analysis may stop or its timing may be wrong. If it persists, restart the recorder so it sends a new header, or reconnect. |
 | `ih6008`, `ih6010` (close `1008`) | Closed | The session byte limit was reached, or the stream is not advancing. Send the header first, then whole media units. |
 | `ih6009` | A notice | Media sent after `session.close`. Stop sending, and read until `session.ended`. |
 
