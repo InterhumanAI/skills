@@ -95,7 +95,7 @@ const recorder = spawn(
   "ffmpeg",
   [
     ...["-hide_banner", "-loglevel", "error", "-re", "-i", "/path/to/clip.mp4"],
-    ...["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"],
+    ...["-c:v", "libvpx", "-deadline", "good", "-cpu-used", "5", "-b:v", "1M"],
     ...["-c:a", "libopus", "-f", "webm", "pipe:1"],
   ],
   { stdio: ["ignore", "pipe", "inherit"] },
@@ -159,7 +159,7 @@ async def forward_recorder(stream, path: str) -> None:
     # ffmpeg stands in for the recorder: it plays a file in real time and writes WebM to stdout.
     recorder = await asyncio.create_subprocess_exec(
         *("ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-i", path),
-        *("-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"),
+        *("-c:v", "libvpx", "-deadline", "good", "-cpu-used", "5", "-b:v", "1M"),
         *("-c:a", "libopus", "-f", "webm", "pipe:1"),
         stdout=asyncio.subprocess.PIPE,
     )
@@ -233,7 +233,7 @@ async def forward_recorder(ws, path: str) -> None:
     """Send each chunk the recorder writes, in order; then ask for a graceful close."""
     recorder = await asyncio.create_subprocess_exec(  # ffmpeg stands in for the recorder
         *("ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-i", path),
-        *("-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"),
+        *("-c:v", "libvpx", "-deadline", "good", "-cpu-used", "5", "-b:v", "1M"),
         *("-c:a", "libopus", "-f", "webm", "pipe:1"),
         stdout=asyncio.subprocess.PIPE,
     )

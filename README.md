@@ -1,6 +1,6 @@
 # Interhuman Agent Skills
 
-Agent Skills for the [Interhuman API](https://docs.interhuman.ai): upload and real-time stream analysis with the Inter-2 models (Inter-2, Inter-2 Audio, and Inter-2 Deep), using the official TypeScript and Python SDKs.
+Agent Skills for the [Interhuman API](https://docs.interhuman.ai): upload and live stream analysis with the Inter-2 models (Inter-2, Inter-2 Audio, and Inter-2 Deep), using the official TypeScript and Python SDKs.
 
 Compatible with **Cursor**, **Claude Code**, **Codex**, **OpenCode**, and other agents.
 
