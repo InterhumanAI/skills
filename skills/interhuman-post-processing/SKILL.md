@@ -50,7 +50,7 @@ Submit with `upload.submit()`, then read the job with `waitForJob()` / `getJob()
 
 - Keep the API key server-side, for example in `INTERHUMAN_API_KEY`. Pass it to the SDK as `accessToken` (TypeScript) or `access_token` (Python). Over raw HTTP, send `Authorization: Bearer <api_key>`.
 - The credential needs the scope of the model you submit, as in the table above. Either upload scope can read jobs back.
-- **Never put the API key in browser code.** For a browser upload, your server mints a short-lived client token with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken()` / `client.auth.create_client_token()`) with only the scopes it needs. It hands just the token to the browser, which passes it as `accessToken`. The key that mints the token must hold every scope the token asks for. The token's `max_video_seconds` budget covers both upload and stream.
+- **Never put the API key in browser code.** For a browser upload, your server mints a short-lived client token with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken({ apiKey, scopes })` / `client.auth.create_client_token(api_key=..., scopes=...)`, which sends the API key in the request body) with only the scopes it needs. Pass `scopes: ["interhumanai.upload"]` explicitly, because the default scope is stream only. It hands just the token to the browser, which passes it as `accessToken`. The key that mints the token must hold every scope the token asks for. The token's `max_video_seconds` budget covers both upload and stream.
 
 See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
 
@@ -62,7 +62,7 @@ For every model:
 - **Tracks**: the track the model reads must be there. A file without audio is refused with `ih5008`. A video model's file without video is refused with `ih5001`, and an empty file with `ih4001`. A container the model does not read is refused with `ih4002`.
 - **Content**: real picture and real sound. A black screen or a silent track passes validation but gives meaningless results.
 
-Validation runs at submit, so these problems fail the submit request itself with an HTTP error, not the job.
+Validation runs at submit, so these problems fail the submit request itself with an HTTP error, not the job. One exception: an `inter-2-deep` job can also end `failed` with `ih5008` (no audio).
 
 ## Request Fields
 
@@ -133,7 +133,8 @@ const client = new InterhumanClient({
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // No answer (status 0), 500, 503, 409 ih4024 and 429 ih3001/ih3002 are transient: retry them
-// after Retry-After plus jitter, up to 5 attempts. Everything else is final.
+// after Retry-After plus jitter, up to 5 attempts. Everything else is final. A 503 ih1003 that
+// persists on a submit naming an inter-2-deep section won't clear: drop the flag instead.
 const TRANSIENT_STATUSES = [0, 500, 503];
 const TRANSIENT_CODES = ["ih4024", "ih3001", "ih3002"];
 
@@ -221,7 +222,8 @@ T = TypeVar("T")
 async def with_retry(call: Callable[[], Awaitable[T]], attempts: int = 5) -> T:
     """Retry what is transient after Retry-After plus jitter, up to `attempts` tries.
 
-    No answer (status 0), 500, 503, 409 ih4024 and 429 ih3001/ih3002 are transient.
+    No answer (status 0), 500, 503, 409 ih4024 and 429 ih3001/ih3002 are transient. A 503
+    ih1003 that persists on a submit naming an inter-2-deep section won't clear: drop the flag.
     """
     attempt = 1
     while True:
@@ -398,12 +400,12 @@ Both routes return the same **job envelope** for every model:
 | `result` | when `completed` | The analysis (below) |
 | `error` | when `failed` | Standard error body: `error_id`, `message`, `correlation_id`, `link` |
 
-Fields that do not apply are omitted, not sent as `null`.
+Optional fields and sections are omitted when they do not apply, rather than sent as `null`. The exceptions are the five reasoning sections and the `speaker` / `speaker_role` fields, which can be an explicit `null`.
 
 `result` contains:
 - `duration_seconds`, `window_seconds`
 - `windows[]`, one entry per fixed-length window in file order. Each has `index`, `start_seconds`, `end_seconds`, `engagement_status` (`engaged`, `neutral`, or `disengaged`), and `signals[]`. A window signal's `start`/`end` is the window's span, so a signal that lasts several windows appears in each of them.
-  - On `inter-2-deep`, each window also carries `reasoning`. It has `trace`, the whole reasoning as written, and five sections: `baseline_context`, `observable_evidence`, `appraisal_inference`, `mental_state_hypothesis`, and `signal_conclusion`. The five sections are `null` when the trace could not be split into them, and `trace` still carries all of it.
+  - On `inter-2-deep`, a window also carries `reasoning` whenever the model wrote a trace for it, so check that it is there before reading it. It has `trace`, the whole reasoning as written, and five sections: `baseline_context`, `observable_evidence`, `appraisal_inference`, `mental_state_hypothesis`, and `signal_conclusion`. The five sections are `null` when the trace could not be split into them, and `trace` still carries all of it.
 - `signals[]`, only with `include[]=signals`. This is the merged whole-file list. Do not rebuild it by concatenating `windows[].signals[]`, because that gives one entry per window instead of merged spans.
 - `conversation_quality`, only with a CQI flag. It has `overall` and/or `timeline`: `quality_index`, `clarity`, `authority`, `energy`, `rapport`, and `learning`, each 0–100. A requested section is present even when nothing was detected, with every dimension at the neutral 50.
 - `inter-2-deep` only, each when its flag was sent. Read `status` first: `completed` or `failed` with `error`.
@@ -482,7 +484,7 @@ Each signal has these fields, and no `modality`:
   "error": {
     "error_id": "ih5002",
     "correlation_id": "550e8400-e29b-41d4-a716-446655440000",
-    "link": "https://docs.interhuman.ai/api-reference/error-handling#ih5002-corrupted-video",
+    "link": "https://docs.interhuman.ai/api-reference/error-handling#ih5002-corrupted-media",
     "message": "Unable to process the file: it is corrupted or cannot be read."
   }
 }
@@ -506,7 +508,7 @@ HTTP errors return JSON with `error_id`, `message`, `correlation_id`, and `link`
 | `429` | `ih3001`, `ih3002`, `ih3003`, `ih3006` | Rate limit, concurrency limit, usage quota, or the client token's video budget |
 | `503` | `ih1002`, `ih1003` | Temporarily unable to take or read jobs, or a model or section this deployment does not serve. Retry after `Retry-After`. |
 
-A job that fails *after* it was accepted is not an HTTP error. It is a `failed` envelope, with codes such as `ih1004` (interrupted: submit again with a new key), `ih5002`, or `ih5004`. See [Error handling](https://docs.interhuman.ai/api-reference/error-handling).
+A job that fails *after* it was accepted is not an HTTP error. It is a `failed` envelope, with codes such as `ih1004` (interrupted: submit again with a new key), `ih5002`, `ih5004`, or `ih5008` (an `inter-2-deep` file with no audio). See [Error handling](https://docs.interhuman.ai/api-reference/error-handling).
 
 ## Output Rules
 

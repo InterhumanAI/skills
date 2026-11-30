@@ -43,7 +43,7 @@ Use **SDK 4.0.0 or later**. Always open the session with `client.stream({ apiVer
 
 - The credential needs the **`interhumanai.stream`** scope, which covers both models.
 - **Server-side** (Node or Python): keep the API key in the environment, for example `INTERHUMAN_API_KEY`, and pass it as `accessToken` / `access_token`.
-- **Browser**: never ship the API key, and never put it in a `NEXT_PUBLIC_`, `VITE_`, or `REACT_APP_` variable. Your backend mints a short-lived, capped client token with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken()` / `client.auth.create_client_token()`). Mint it with `scopes: ["interhumanai.stream"]` and caps such as an expiry, a maximum duration, a `max_video_seconds` budget, and `allowed_origins`, then return only the token to the browser. Revoke a token early with `POST /v1/client_tokens/revoke`.
+- **Browser**: never ship the API key, and never put it in a `NEXT_PUBLIC_`, `VITE_`, or `REACT_APP_` variable. Your backend mints a short-lived, capped client token with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken({ apiKey, ... })` / `client.auth.create_client_token(api_key=..., ...)`, which sends the API key in the request body). Mint it with `scopes: ["interhumanai.stream"]`, the default, and caps such as an expiry, a maximum duration, a `max_video_seconds` budget, and `allowed_origins`, then return only the token to the browser. Revoke a token early with `POST /v1/client_tokens/revoke`.
 - **Transport**: browsers cannot set headers on a WebSocket, so the credential travels as the subprotocol pair `Sec-WebSocket-Protocol: access_token, <credential>`, as in `new WebSocket(url, ["access_token", token])`. The TypeScript SDK does this for you. Server-side clients may send `Authorization: Bearer <credential>` instead, which the Python SDK does.
 
 See [Authentication](https://docs.interhuman.ai/api-reference/authentication) and [Build with the stream endpoint](https://docs.interhuman.ai/how-to/build-with-the-stream-endpoint).
@@ -70,7 +70,8 @@ The SDKs send an `X-Client-Request-Id` header or an `ih_request_id` query parame
 ## Example: TypeScript SDK (Node, server-side)
 
 ```typescript
-import { readFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { IncludeFlag, InterhumanClient } from "@interhumanai/sdk";
 
 const client = new InterhumanClient({
@@ -88,9 +89,20 @@ await stream.connect();
 await stream.waitForSessionReady(); // rejects if the session is refused (e.g. ih1002, ih1003)
 stream.updateConfig({ include: [IncludeFlag.ConversationQualityOverall] });
 
-// Send media chunks in order, as your recorder or pipeline produces them.
-// A short, complete recording with video and audio can go as a single chunk.
-stream.sendVideo(await readFile("/path/to/clip.webm"));
+// Forward each chunk your recorder or pipeline writes, in order, as it arrives.
+// Here ffmpeg stands in for the recorder: it plays a file in real time and writes WebM to stdout.
+const recorder = spawn(
+  "ffmpeg",
+  [
+    ...["-hide_banner", "-loglevel", "error", "-re", "-i", "/path/to/clip.mp4"],
+    ...["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"],
+    ...["-c:a", "libopus", "-f", "webm", "pipe:1"],
+  ],
+  { stdio: ["ignore", "pipe", "inherit"] },
+);
+const exited = once(recorder, "close");
+for await (const chunk of recorder.stdout) stream.sendVideo(chunk as Buffer);
+await exited;
 
 stream.requestClose(); // after the last chunk: drain, session.ended, close 1000
 const info = await closed;
@@ -139,27 +151,33 @@ import asyncio
 import json
 import os
 
-from interhumanai import IncludeFlag, InterhumanClient, UnknownEvent
+from interhumanai import IncludeFlag, InterhumanClient, SessionReadyEvent, UnknownEvent
 
 
-async def send_media(stream) -> None:
-    # Send chunks in order, as your recorder or pipeline produces them.
-    # A short, complete recording with video and audio can go as a single chunk.
-    with open("/path/to/clip.webm", "rb") as f:
-        await stream.send_video(f.read())
+async def forward_recorder(stream, path: str) -> None:
+    """Send each chunk the recorder writes, in order, as it arrives; then close gracefully."""
+    # ffmpeg stands in for the recorder: it plays a file in real time and writes WebM to stdout.
+    recorder = await asyncio.create_subprocess_exec(
+        *("ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-i", path),
+        *("-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"),
+        *("-c:a", "libopus", "-f", "webm", "pipe:1"),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    assert recorder.stdout is not None
+    while chunk := await recorder.stdout.read(64 * 1024):
+        await stream.send_video(chunk)
+    await recorder.wait()
     await stream.request_close()  # after the last chunk: drain, session.ended, close 1000
 
 
 async def main() -> None:
     client = InterhumanClient(access_token=os.environ["INTERHUMAN_API_KEY"])
     stream = client.stream(api_version="v2")  # always explicit; add model="inter-2-audio" for audio alone
+    sender: asyncio.Task[None] | None = None
 
     async with stream:  # connects; closes on exit
-        await stream.wait_for_session_ready()  # raises if refused (e.g. ih1002, ih1003)
-        await stream.update_config(include=[IncludeFlag.CONVERSATION_QUALITY_OVERALL])
-        sender = asyncio.create_task(send_media(stream))
-
-        # Iteration yields every envelope (session.ready included) until the server closes.
+        # Iterate from the start: it yields every envelope in arrival order until the server
+        # closes, so a refused session's error envelope is printed too, and then the loop ends.
         async for event in stream:
             payload = (
                 event.raw
@@ -167,7 +185,11 @@ async def main() -> None:
                 else event.model_dump(mode="json", exclude_unset=True)
             )
             print(json.dumps(payload))
-        await sender
+            if isinstance(event, SessionReadyEvent):
+                await stream.update_config(include=[IncludeFlag.CONVERSATION_QUALITY_OVERALL])
+                sender = asyncio.create_task(forward_recorder(stream, "/path/to/clip.mp4"))
+        if sender is not None:
+            await sender
 
     if stream.close_info and stream.close_info.code != 1000:
         raise SystemExit(1)
@@ -204,22 +226,37 @@ import asyncio
 import json
 import os
 
-import websockets
+from websockets.asyncio.client import connect
+
+
+async def forward_recorder(ws, path: str) -> None:
+    """Send each chunk the recorder writes, in order; then ask for a graceful close."""
+    recorder = await asyncio.create_subprocess_exec(  # ffmpeg stands in for the recorder
+        *("ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-i", path),
+        *("-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M"),
+        *("-c:a", "libopus", "-f", "webm", "pipe:1"),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    assert recorder.stdout is not None
+    while chunk := await recorder.stdout.read(64 * 1024):
+        await ws.send(chunk)
+    await recorder.wait()
+    await ws.send(json.dumps({"type": "session.close"}))
 
 
 async def main() -> None:
     headers = {"Authorization": f"Bearer {os.environ['INTERHUMAN_API_KEY']}"}
-    async with websockets.connect(
+    sender: asyncio.Task[None] | None = None
+    async with connect(
         "wss://api.interhuman.ai/v2/stream/analyze", additional_headers=headers, max_size=None
     ) as ws:
         async for message in ws:  # ends when the server closes
             print(message)  # verbatim envelope
-            event = json.loads(message)
-            if event["type"] == "session.ready":
+            if json.loads(message)["type"] == "session.ready":
                 await ws.send(json.dumps({"include": ["conversation_quality_overall"]}))
-                with open("/path/to/clip.webm", "rb") as f:
-                    await ws.send(f.read())
-                await ws.send(json.dumps({"type": "session.close"}))
+                sender = asyncio.create_task(forward_recorder(ws, "/path/to/clip.mp4"))
+    if sender is not None:
+        await sender
 
 
 asyncio.run(main())
@@ -291,7 +328,7 @@ Errors arrive as `error` envelopes (`data.code`, `data.message`, `data.link`, `d
 | `ih6010` (close `1008`) | Closed | The stream is not advancing. Send the header first, then chunks that end on a media-unit boundary. |
 | `ih6009` | A notice | Media sent after `session.close`. Stop sending, and read until `session.ended`. |
 
-A credential that fails at connect (invalid, expired, or revoked) is refused with HTTP `403` on the upgrade, with no `error` envelope and no close code. With subprotocol authentication (browsers, and the TypeScript SDK everywhere), a refusal right after the connection opens, such as `ih1003`, `ih4005`, or `ih2003`, can also reach the client as a transport error or close `1006`, without the envelope. Treat a failure before `session.ready` as "retry later with backoff". If it keeps failing, check the `model`, the token's scopes, and its `allowed_origins`. See [Error handling](https://docs.interhuman.ai/api-reference/error-handling).
+A credential that fails at connect (invalid, expired, or revoked) is refused with HTTP `403` on the upgrade, with no `error` envelope and no close code. The same `403` also means `ih3001`: too many failed credentials from your address. So back off rather than reconnecting at once. With subprotocol authentication (browsers, and the TypeScript SDK everywhere), a refusal right after the connection opens, such as `ih1003`, `ih4005`, or `ih2003`, can also reach the client as a transport error or close `1006`, without the envelope. Treat a failure before `session.ready` as "retry later with backoff". If it keeps failing, check the `model`, the token's scopes, and its `allowed_origins`. See [Error handling](https://docs.interhuman.ai/api-reference/error-handling).
 
 ## Output Rules
 
