@@ -59,7 +59,7 @@ See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
 For every model:
 - **Length**: at least 3 seconds of media (`ih4007`), and at most 30 minutes, or 2 minutes for `inter-2-deep` (`ih4004`). A deployment can set lower limits.
 - **Size**: at most 100 MB (`413` `ih4003`). A deployment can set a lower limit.
-- **Tracks**: the track the model reads must be there. A file without audio is refused with `ih5008`. A video model's file without video, or any empty file, is refused with `ih5001`. A container the model does not read is refused with `ih4002`.
+- **Tracks**: the track the model reads must be there. A file without audio is refused with `ih5008`. A video model's file without video is refused with `ih5001`, and an empty file with `ih4001`. A container the model does not read is refused with `ih4002`.
 - **Content**: real picture and real sound. A black screen or a silent track passes validation but gives meaningless results.
 
 Validation runs at submit, so these problems fail the submit request itself with an HTTP error, not the job.
@@ -97,12 +97,16 @@ A deployment that does not serve a requested Deep section refuses the submit wit
    - `202 Accepted`: the job is pending (`queued` or `running`). Poll it.
    - `200 OK`: only when `wait_seconds > 0` and the job reached a terminal state in time. **Terminal does not mean success**: the job can be `completed` (with `result`) or `failed` (with `error`).
 2. **Retry a submit only on transient errors**, with the **same** key:
-   - `503` `ih1002` or `ih1003`: wait the `Retry-After` seconds plus a few seconds of random jitter, or a couple of seconds when there is no header. `ih1002` sends `Retry-After: 10` (`60` for `inter-2-deep`) when the server is full, and `60` while the model restarts.
+   - No answer (a timeout or a dropped connection; SDK `status` `0`): send it again. The key makes this safe.
+   - `503` `ih1002` or `ih1003`: wait the `Retry-After` seconds plus a few seconds of random jitter, or a couple of seconds when there is no header. `ih1002` sends `Retry-After: 10` (`60` for `inter-2-deep`) when the server is full, and `60` while the model restarts. An `ih1003` that persists on a submit naming an `inter-2-deep` section means the deployment does not serve it: drop the flag rather than retrying.
    - `409` `ih4024`: the first attempt with this key is still being accepted. Wait `Retry-After` and send it again unchanged.
+   - `429` `ih3001` or `ih3002`: too many requests or too many in flight. Wait `Retry-After` (or a couple of seconds) and retry. `ih3003` (quota) and `ih3006` (client-token budget) need a plan change or a new token, so don't retry them.
+   - `500` `ih1001`: retry after a short wait.
    - Stop after a bounded number of attempts, such as 5. `422` `ih4023` means the key was already used for a different request: make a new key, and don't retry.
+   - Run about three submits of one model at a time at most. More in parallel mostly earns `ih1002` refusals.
 3. **Poll** `GET /v2/upload/jobs/{job_id}` until `status` is `completed` or `failed`. The status moves `queued` → `running` → `completed` | `failed`. `status_url` in the envelope is a path relative to `https://api.interhuman.ai`, not an absolute URL. A read that answers `503` is retried the same way.
 4. **Bound the wait.** For `inter-2` and `inter-2-audio`, poll every 2 seconds with a timeout of about 10 minutes. For `inter-2-deep`, poll every 10 seconds and allow up to an hour or more: a 2-minute file can run for most of an hour when the model is busy. Keep the polling path even when you send `wait_seconds`, because the submit can still return `202`.
-5. **Check `status` before reading `result`.** A failed job carries `error` (`error_id`, `message`, and optionally `correlation_id` and `link`). `ih1004` means the job was interrupted: submit the file again as a new submit, with a **new** `Idempotency-Key`.
+5. **Check `status` before reading `result`.** A failed job carries `error` (`error_id`, `message`, and optionally `correlation_id` and `link`). `ih1004` means the job was interrupted, for example a worker restart, or an `inter-2-deep` job that was still queued or running when its record expired: submit the file again as a new submit, with a **new** `Idempotency-Key`.
 6. **For Deep sections, check each section's `status` too.** `transcript` and each cue list carry their own `status`. `completed` with an empty list means nothing was found. `failed` carries `error`, and the rest of the job is still whole.
 7. **Store the result yourself.** The job is readable until `expires_at`: 24 hours after submission, or 72 hours for `inter-2-deep`. After that, or for an id that does not belong to the account, the read answers `404` with `ih4021`.
 
@@ -128,14 +132,19 @@ const client = new InterhumanClient({
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Retry 503 (ih1002 / ih1003) and 409 (ih4024) after Retry-After plus jitter, up to 5 attempts.
+// No answer (status 0), 500, 503, 409 ih4024 and 429 ih3001/ih3002 are transient: retry them
+// after Retry-After plus jitter, up to 5 attempts. Everything else is final.
+const TRANSIENT_STATUSES = [0, 500, 503];
+const TRANSIENT_CODES = ["ih4024", "ih3001", "ih3002"];
+
 async function withRetry<T>(call: () => Promise<T>, attempts = 5): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await call();
     } catch (err) {
       const transient =
-        err instanceof InterhumanApiError && (err.status === 503 || err.errorId === "ih4024");
+        err instanceof InterhumanApiError &&
+        (TRANSIENT_STATUSES.includes(err.status) || TRANSIENT_CODES.includes(err.errorId ?? ""));
       if (!transient || attempt >= attempts) throw err;
       await sleep(((err.retryAfterSeconds ?? 2) + Math.random() * 3) * 1000);
     }
@@ -169,11 +178,12 @@ try {
   if (err instanceof UploadJobTimeoutError) {
     // Still pending after timeoutMs. The job keeps running; err.job is the last envelope read.
     console.log(JSON.stringify(err.job));
-  } else if (err instanceof InterhumanApiError) {
-    // The submit or a read was rejected: err.status, err.errorId, err.body (the API error JSON).
-    console.log(JSON.stringify(err.body ?? { status: err.status, message: err.message }));
+  } else if (err instanceof InterhumanApiError && err.body) {
+    // The submit or a read was rejected: err.body is the API error JSON, verbatim.
+    console.log(JSON.stringify(err.body));
   } else {
-    throw err;
+    // No API body (a network failure, or a non-JSON answer): an error, not API output.
+    console.error(err);
   }
   process.exitCode = 1;
 }
@@ -182,6 +192,7 @@ try {
 - **Inter-2 Deep**: pass `model: UploadModel.Inter2Deep`, add `language: "en"` when you know the language, and add any of `UploadJobIncludeFlag.Transcript`, `.VisualCues`, `.LexicalCues`, and `.SpeechCues`.
 - In a browser, pass the `File` or `Blob` itself as `file`, and build the client with `accessToken: clientToken`.
 - `client.upload.getJob(jobId)` reads a job once, which is useful when the job id was stored and you resume later.
+- A retried `waitForJob` starts its timeout again from the job id. Five retries suit a short wait. For a long `inter-2-deep` wait, keep your own overall deadline, or read with `getJob` in your own loop.
 
 ## Example: Python SDK (recommended for Python)
 
@@ -208,13 +219,16 @@ T = TypeVar("T")
 
 
 async def with_retry(call: Callable[[], Awaitable[T]], attempts: int = 5) -> T:
-    """Retry 503 (ih1002 / ih1003) and 409 (ih4024) after Retry-After plus jitter."""
+    """Retry what is transient after Retry-After plus jitter, up to `attempts` tries.
+
+    No answer (status 0), 500, 503, 409 ih4024 and 429 ih3001/ih3002 are transient.
+    """
     attempt = 1
     while True:
         try:
             return await call()
         except InterhumanAPIError as err:
-            transient = err.status == 503 or err.error_id == "ih4024"
+            transient = err.status in (0, 500, 503) or err.error_id in ("ih4024", "ih3001", "ih3002")
             if not transient or attempt >= attempts:
                 raise
             await asyncio.sleep((err.retry_after_seconds or 2) + random.uniform(0, 3))
@@ -250,11 +264,13 @@ async def main() -> None:
         print(json.dumps(err.job.model_dump(mode="json", exclude_unset=True)))
         raise SystemExit(1)
     except InterhumanAPIError as err:
-        # The submit or a read was rejected: err.status, err.error_id, err.body (the API error JSON).
-        print(json.dumps(err.body or {"status": err.status, "message": str(err)}))
+        if err.body is None:
+            raise  # No API body (a network failure, or a non-JSON answer): an error, not API output.
+        # The submit or a read was rejected: err.body is the API error JSON, verbatim.
+        print(json.dumps(err.body))
         raise SystemExit(1)
 
-    # SDK objects are pydantic models. exclude_unset=True keeps exactly the fields the API sent.
+    # SDK objects are pydantic models. exclude_unset=True keeps the fields the API sent that this SDK knows.
     print(json.dumps(job.model_dump(mode="json", exclude_unset=True)))
     if job.status is UploadJobStatus.FAILED:  # job.error has error_id / message
         raise SystemExit(1)
@@ -264,7 +280,7 @@ asyncio.run(main())
 ```
 
 - **Inter-2 Deep**: pass `model=UploadModel.INTER_2_DEEP`, add `language="en"` when you know the language, and add any of `UploadJobIncludeFlag.TRANSCRIPT`, `.VISUAL_CUES`, `.LEXICAL_CUES`, and `.SPEECH_CUES`.
-- `file` also accepts raw `bytes` or an open binary file object.
+- `file` also accepts raw `bytes` or an open binary file object. Pass a path or `bytes` when you retry: a file object is read once, so a retry would send it empty.
 - `await client.upload.get_job(job_id)` reads a job once.
 
 ## Raw HTTP Fallback
@@ -302,14 +318,34 @@ API = "https://api.interhuman.ai"
 AUTH = {"Authorization": f"Bearer {os.environ['INTERHUMAN_API_KEY']}"}
 
 
+TRANSIENT_CODES = {"ih4024", "ih3001", "ih3002"}  # 409 / 429 codes worth a retry
+
+
+def is_transient(response: requests.Response) -> bool:
+    if response.status_code in (500, 503):
+        return True
+    if response.status_code in (409, 429):
+        try:
+            return response.json().get("error_id") in TRANSIENT_CODES
+        except ValueError:
+            return False
+    return False
+
+
 def send(make_request: Callable[[], requests.Response], attempts: int = 5) -> requests.Response:
-    """Send a request, retrying 503 and 409 after Retry-After plus jitter."""
+    """Send a request, retrying no answer and transient statuses after Retry-After plus jitter."""
     attempt = 1
     while True:
-        response = make_request()
-        if response.status_code not in (503, 409) or attempt >= attempts:
+        try:
+            response = make_request()
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt >= attempts:
+                raise
+            response = None
+        if response is not None and (not is_transient(response) or attempt >= attempts):
             return response
-        time.sleep(float(response.headers.get("Retry-After", 2)) + random.uniform(0, 3))
+        retry_after = response.headers.get("Retry-After", "2") if response is not None else "2"
+        time.sleep(float(retry_after) + random.uniform(0, 3))
         attempt += 1
 
 
@@ -329,8 +365,10 @@ def submit() -> requests.Response:
 
 
 response = send(submit)
-response.raise_for_status()  # 202 pending, or 200 terminal
-job = response.json()
+if not response.ok:
+    print(response.text)  # the API error body, verbatim
+    raise SystemExit(1)
+job = response.json()  # 202 pending, or 200 terminal
 
 deadline = time.monotonic() + 600  # an hour or more for inter-2-deep
 while job["status"] not in ("completed", "failed"):
@@ -338,7 +376,9 @@ while job["status"] not in ("completed", "failed"):
         raise TimeoutError(f"job {job['job_id']} still {job['status']}")
     time.sleep(2)  # 10 for inter-2-deep
     response = send(lambda: requests.get(f"{API}{job['status_url']}", headers=AUTH, timeout=30))
-    response.raise_for_status()  # 404 ih4021: unknown or expired job
+    if not response.ok:  # 404 ih4021: unknown or expired job
+        print(response.text)
+        raise SystemExit(1)
     job = response.json()
 
 print(response.text)  # the terminal job envelope, verbatim
@@ -367,10 +407,10 @@ Fields that do not apply are omitted, not sent as `null`.
 - `signals[]`, only with `include[]=signals`. This is the merged whole-file list. Do not rebuild it by concatenating `windows[].signals[]`, because that gives one entry per window instead of merged spans.
 - `conversation_quality`, only with a CQI flag. It has `overall` and/or `timeline`: `quality_index`, `clarity`, `authority`, `energy`, `rapport`, and `learning`, each 0–100. A requested section is present even when nothing was detected, with every dimension at the neutral 50.
 - `inter-2-deep` only, each when its flag was sent. Read `status` first: `completed` or `failed` with `error`.
-  - `transcript`: `language`, `language_source` (`requested` or `detected`), `words[]` (`text`, `start`, `end`, `speaker`, `speaker_role`), and `segments[]` (`speaker`, `start`, `end`, `speaker_role`). `speaker_role` is `fg_speaker` (on camera), `bg_speaker` (off camera), or `null`.
+  - `transcript`: `language`, `language_source` (`requested` or `detected`), `language_probability`, `speaker_roles_status` (`mapped`, `unmapped`, `no_face`, or `failed`; treat an unknown value as `unmapped`), `word_timing`, `words[]` (`text`, `start`, `end`, `speaker`, `speaker_role`), and `segments[]` (`speaker`, `start`, `end`, `speaker_role`). `speaker_role` is `fg_speaker` (on camera), `bg_speaker` (off camera), or `null`.
   - `visual_cues.cues[]`: `label`, `start`, `end`, `description`, `visible_participant` (`P1`, `P2`, ...), `context_speaker`.
-  - `lexical_cues.cues[]`: `label` (such as `hedge` or `false start`), `start`, `end`, `quote`, `core_quote`, `speaker`, `speaker_role`, `word_start`, `word_end`.
-  - `speech_cues.cues[]`: `label`, `feature` (such as `speech_rate`, `pitch_level`, or `interruption`), `start`, `end`, `value`, `z`, `quote`, `speaker`, `speaker_role`, `word_start`, `word_end`.
+  - `lexical_cues.cues[]`: `label` (such as `hedge` or `false start`), `start`, `end`, `quote`, `core_quote`, `description`, `speaker`, `speaker_role`, `word_start`, `word_end`.
+  - `speech_cues.cues[]`: `label`, `feature` (such as `speech_rate`, `pitch_level`, or `interruption`), `start`, `end`, `value`, `z`, `description`, `quote`, `speaker`, `speaker_role`, `word_start`, `word_end`.
   - Cue labels and features are open vocabularies, so treat an unknown value as data and do not reject it.
 
 Each signal has these fields, and no `modality`:
@@ -456,13 +496,13 @@ HTTP errors return JSON with `error_id`, `message`, `correlation_id`, and `link`
 |--------|-------|---------|
 | `200` | — | Terminal job within `wait_seconds`. Check `status`. |
 | `202` | — | Job accepted and pending. Poll it. |
-| `400` | `ih4001`, `ih4002`, `ih4004`, `ih4005`, `ih4007` | Missing file, container the model does not read, too long, an invalid parameter (`model`, `wait_seconds`, a flag or `language` the model does not take, a malformed `Idempotency-Key`), or too short |
+| `400` | `ih4001`, `ih4002`, `ih4004`, `ih4005`, `ih4007` | No `file` field, container the model does not read, too long, an invalid parameter (`model`, `wait_seconds`, a flag or `language` the model does not take, a malformed `Idempotency-Key`), or too short |
 | `401` | `ih2001`, `ih2002`, `ih2010`, `ih2011`, `ih2014` | Invalid or missing API key, or an expired, invalid, or revoked client token |
 | `403` | `ih2003` | The credential lacks the model's scope (`interhumanai.upload`, or `interhumanai.upload.inter-2-deep`) |
 | `404` | `ih4021` | Job unknown to this account, or expired |
 | `409` | `ih4024` | The first submit with this `Idempotency-Key` is still being accepted. Retry after `Retry-After`. |
 | `413` | `ih4003` | File over 100 MB |
-| `422` | `ih5001`, `ih5002`, `ih5008`, `ih4023` | No video (or an empty file), an unreadable container, no audio, or an `Idempotency-Key` reused for a different request |
+| `422` | `ih4001`, `ih5001`, `ih5002`, `ih5008`, `ih4023` | An empty file, no video, an unreadable container, no audio, or an `Idempotency-Key` reused for a different request |
 | `429` | `ih3001`, `ih3002`, `ih3003`, `ih3006` | Rate limit, concurrency limit, usage quota, or the client token's video budget |
 | `503` | `ih1002`, `ih1003` | Temporarily unable to take or read jobs, or a model or section this deployment does not serve. Retry after `Retry-After`. |
 
@@ -478,7 +518,7 @@ A job that fails *after* it was accepted is not an HTTP error. It is a `failed` 
 4. Not add commentary or interpretation.
 5. Serialize SDK objects faithfully:
    - **TypeScript**: the SDK returns the parsed API JSON unchanged, so use `JSON.stringify(job)`.
-   - **Python**: the SDK returns pydantic models, so use `job.model_dump(mode="json", exclude_unset=True)`. `exclude_unset=True` drops SDK defaults the API never sent, which a plain `model_dump()` would add as `null` fields. Enum values become their strings, and timestamps are re-rendered as ISO 8601. If the user needs the exact bytes, use the raw HTTP fallback and return the response body.
+   - **Python**: the SDK returns pydantic models, so use `job.model_dump(mode="json", exclude_unset=True)`. `exclude_unset=True` drops SDK defaults the API never sent, which a plain `model_dump()` would add as `null` fields. Enum values become their strings, and timestamps are re-rendered as ISO 8601. The models keep only the fields this SDK version knows: a field the API added later is dropped, and a value outside the SDK's enums fails validation. When the output must be complete and exact, use the raw HTTP fallback and return the response body.
 
 ## References
 

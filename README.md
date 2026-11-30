@@ -76,7 +76,7 @@ The skills use the official SDKs, version **4.0.0 or later**, and fall back to r
 | TypeScript / JavaScript | [`@interhumanai/sdk`](https://docs.interhuman.ai/sdk-reference/typescript-sdk) | `client.upload.submit()`, then `waitForJob()` / `getJob()` | `client.stream({ apiVersion: "v2" })` |
 | Python 3.10+ | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `client.upload.submit()`, then `wait_for_job()` / `get_job()` | `client.stream(api_version="v2")` |
 
-Always pass the stream's API version explicitly, because `"v2"` is not the SDK default. For uploads, use `upload.submit()`, not `upload.analyze()`.
+Always pass the stream's API version, `"v2"`, explicitly. For uploads, use `upload.submit()`, not `upload.analyze()`.
 
 ### Credentials
 
@@ -89,7 +89,7 @@ See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
 ### Upload jobs
 
 - `multipart/form-data` with `file` and `model` (required), plus optional `wait_seconds` (0–120) and `include[]`. Every model takes `signals`, `conversation_quality_overall`, and `conversation_quality_timeline`. Inter-2 Deep also takes `transcript`, `visual_cues`, `lexical_cues`, `speech_cues`, and a `language` field.
-- Send an `Idempotency-Key` with every submit, and retry `503` and `409` after `Retry-After` with the same key.
+- Send an `Idempotency-Key` with every submit. Retry a lost answer, `503`, `409` `ih4024`, and `429` `ih3001`/`ih3002` after `Retry-After`, with the same key.
 - Files run from 3 s to 30 min (2 min for Inter-2 Deep), and are at most 100 MB.
 - The submit answers `202` with a pending job, or `200` with a terminal one when `wait_seconds` sufficed. A terminal job is either `completed` (with `result`) or `failed` (with `error`).
 - `result` has `duration_seconds`, `window_seconds`, and per-window `windows[]` (`engagement_status`, `signals[]`, and `reasoning` on Inter-2 Deep), plus each section the submit asked for. Signals carry no `modality`.

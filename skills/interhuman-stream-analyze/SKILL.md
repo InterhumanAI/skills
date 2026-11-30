@@ -37,7 +37,7 @@ Both models need the `interhumanai.stream` scope and send the same envelope type
 | Python 3.10+ (server-side) | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `pip install interhumanai` |
 | Any other language, or an environment where neither SDK can be installed | [Raw WebSocket fallback](#raw-websocket-fallback) | a WebSocket library |
 
-Use **SDK 4.0.0 or later**. Always open the session with `client.stream({ apiVersion: "v2" })` in TypeScript, or `client.stream(api_version="v2")` in Python. `/v2/stream/analyze` is not the SDK default, so never leave the API version out.
+Use **SDK 4.0.0 or later**. Always open the session with `client.stream({ apiVersion: "v2" })` in TypeScript, or `client.stream(api_version="v2")` in Python. Never leave the API version out.
 
 ## Credentials
 
@@ -176,9 +176,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-For raw PCM on Inter-2 Audio, open `client.stream(api_version="v2", model=StreamModel.INTER_2_AUDIO)`. Call `await stream.update_config(audio_format=RawAudioFormat(encoding="pcm_s16le", sample_rate=16000, channels=1))` and wait for `session.updated`. Then send samples with `await stream.send_audio(frame)`. `StreamModel` and `RawAudioFormat` are exported by `interhumanai`.
+For raw PCM on Inter-2 Audio, open `client.stream(api_version="v2", model=StreamModel.INTER_2_AUDIO)`. Send `audio_format` in the same config as the `include` you want, because each config replaces `include`: `await stream.update_config(include=[IncludeFlag.CONVERSATION_QUALITY_OVERALL], audio_format=RawAudioFormat(encoding="pcm_s16le", sample_rate=16000, channels=1))`. Then wait for `session.updated`. Then send samples with `await stream.send_audio(frame)`. `StreamModel` and `RawAudioFormat` are exported by `interhumanai`.
 
-The Python SDK yields pydantic models. `model_dump(mode="json", exclude_unset=True)` keeps exactly the fields the server sent, including explicit `null`s. Without it, signal events would gain a `modality: null` that the API never sends. Event types this SDK version does not know arrive as `UnknownEvent`, with the original envelope in `.raw`.
+The Python SDK yields pydantic models. `model_dump(mode="json", exclude_unset=True)` keeps the fields the server sent that this SDK version models, including explicit `null`s. Without it, signal events would gain a `modality: null` that the API never sends. Event types this SDK version does not know arrive as `UnknownEvent`, with the original envelope in `.raw`. A field the SDK does not model is dropped, and a value outside its enums ends the iteration with an `InterhumanError`. When every field must pass through, use the raw WebSocket fallback.
 
 ## Raw WebSocket Fallback
 
@@ -287,7 +287,8 @@ Errors arrive as `error` envelopes (`data.code`, `data.message`, `data.link`, `d
 | `ih6005` (close `1001`), `ih6006` | Closed / a warning | The server is restarting. Reconnect when the close arrives. |
 | `ih6007` | A notice | A chunk could not be decoded. If it repeats and no analysis arrives, start a new session with a fresh recorder. |
 | `ih6011` | A notice | The WebM stream lost alignment: bytes were dropped or reordered between the recorder and the API, so analysis may stop or its timing may be wrong. If it persists, restart the recorder so it sends a new header, or reconnect. |
-| `ih6008`, `ih6010` (close `1008`) | Closed | The session byte limit was reached, or the stream is not advancing. Send the header first, then whole media units. |
+| `ih6008` (close `1008`) | Closed | The client token's `max_bytes` cap was reached. Mint a new token with a larger `max_bytes` (or none), and start a new session. |
+| `ih6010` (close `1008`) | Closed | The stream is not advancing. Send the header first, then chunks that end on a media-unit boundary. |
 | `ih6009` | A notice | Media sent after `session.close`. Stop sending, and read until `session.ended`. |
 
 A credential that fails at connect (invalid, expired, or revoked) is refused with HTTP `403` on the upgrade, with no `error` envelope and no close code. With subprotocol authentication (browsers, and the TypeScript SDK everywhere), a refusal right after the connection opens, such as `ih1003`, `ih4005`, or `ih2003`, can also reach the client as a transport error or close `1006`, without the envelope. Treat a failure before `session.ready` as "retry later with backoff". If it keeps failing, check the `model`, the token's scopes, and its `allowed_origins`. See [Error handling](https://docs.interhuman.ai/api-reference/error-handling).
@@ -302,7 +303,7 @@ A credential that fails at connect (invalid, expired, or revoked) is refused wit
 4. Not add commentary or interpretation.
 5. Serialize SDK objects faithfully:
    - **TypeScript**: use `JSON.stringify(event)`, from the `"message"` handler.
-   - **Python**: use `event.model_dump(mode="json", exclude_unset=True)`, or `event.raw` for an `UnknownEvent`. Timestamps are re-rendered as ISO 8601. If the user needs the exact frame text, use the raw WebSocket fallback.
+   - **Python**: use `event.model_dump(mode="json", exclude_unset=True)`, or `event.raw` for an `UnknownEvent`. Timestamps are re-rendered as ISO 8601, and fields this SDK version does not model are dropped. If the user needs the exact frame text, or fields newer than the SDK, use the raw WebSocket fallback.
 
 ## References
 
