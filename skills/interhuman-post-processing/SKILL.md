@@ -28,10 +28,11 @@ One endpoint serves three models. Name one in the required `model` field:
 |-------|-------|---------|------------|-------|
 | `inter-2` | Video: picture and sound together | mp4, mov, avi, mkv, webm, or mpeg-ts with **both** a video and an audio track | 30 min | `interhumanai.upload` |
 | `inter-2-audio` (Inter-2 Audio) | Audio alone | wav, flac, mp3, m4a, or ogg, or a webm or mp4 with an audio track (any video track is ignored) | 30 min | `interhumanai.upload` |
-| `inter-2-deep` (Inter-2 Deep) | Video like `inter-2`, plus written reasoning for every window | Same files as `inter-2` | **2 min** | `interhumanai.upload.inter-2-deep` |
+| `inter-2-deep` (Inter-2 Deep) | Video like `inter-2`, plus written reasoning for every window | Same files as `inter-2` | **2 min** | `interhumanai.upload` |
 
 - `inter-2` and `inter-2-deep` report the ten published signal types. `inter-2-audio` reports the six it can hear: `agreement`, `confidence`, `frustration`, `hesitation`, `interest`, and `uncertainty`.
-- **Inter-2 Deep** needs its own scope. `interhumanai.upload` does not cover it, and it is enabled per account, so ask Interhuman support to add it to your key. Without it the submit is refused with `403` `ih2003`. A Deep window can take a minute or more to analyze, so submit without `wait_seconds` and poll the job.
+- `interhumanai.upload` covers all three models. Without it, the submit is refused with `403` `ih2003`.
+- **Inter-2 Deep**: a window can take a minute or more to analyze, so submit without `wait_seconds` and poll the job.
 - Only Inter-2 Deep accepts the `transcript`, `visual_cues`, `lexical_cues`, and `speech_cues` include flags and the `language` field.
 
 ## Choose the Client
@@ -49,7 +50,7 @@ Submit with `upload.submit()`, then read the job with `waitForJob()` / `getJob()
 ## Credentials
 
 - Keep the API key server-side, for example in `INTERHUMAN_API_KEY`. Pass it to the SDK as `accessToken` (TypeScript) or `access_token` (Python). Over raw HTTP, send `Authorization: Bearer <api_key>`.
-- The credential needs the scope of the model you submit, as in the table above. Either upload scope can read jobs back.
+- The credential needs the **`interhumanai.upload`** scope. It covers submitting with any of the three models and reading jobs back.
 - **Never put the API key in browser code.** For a browser upload, your server mints a short-lived client token with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken({ apiKey, scopes })` / `client.auth.create_client_token(api_key=..., scopes=...)`, which sends the API key in the request body) with only the scopes it needs. Pass `scopes: ["interhumanai.upload"]` explicitly, because the default scope is stream only. It hands just the token to the browser, which passes it as `accessToken`. The key that mints the token must hold every scope the token asks for. The token's `max_video_seconds` budget covers both upload and stream.
 
 See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
@@ -500,7 +501,7 @@ HTTP errors return JSON with `error_id`, `message`, `correlation_id`, and `link`
 | `202` | — | Job accepted and pending. Poll it. |
 | `400` | `ih4001`, `ih4002`, `ih4004`, `ih4005`, `ih4007` | No `file` field, container the model does not read, too long, an invalid parameter (`model`, `wait_seconds`, a flag or `language` the model does not take, a malformed `Idempotency-Key`), or too short |
 | `401` | `ih2001`, `ih2002`, `ih2010`, `ih2011`, `ih2014` | Invalid or missing API key, or an expired, invalid, or revoked client token |
-| `403` | `ih2003` | The credential lacks the model's scope (`interhumanai.upload`, or `interhumanai.upload.inter-2-deep`) |
+| `403` | `ih2003` | The credential lacks `interhumanai.upload` |
 | `404` | `ih4021` | Job unknown to this account, or expired |
 | `409` | `ih4024` | The first submit with this `Idempotency-Key` is still being accepted. Retry after `Retry-After`. |
 | `413` | `ih4003` | File over 100 MB |

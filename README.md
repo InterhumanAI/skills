@@ -65,7 +65,7 @@ npx skills add InterhumanAI/skills -g -a cursor -y
 |-------|-------|--------|--------|-------|
 | `inter-2` | Video: picture and sound together | yes | yes (default) | `interhumanai.upload` / `interhumanai.stream` |
 | `inter-2-audio` | Audio alone | yes | yes, including raw PCM | `interhumanai.upload` / `interhumanai.stream` |
-| `inter-2-deep` | Video, with written reasoning for every window, plus an optional transcript and visual, lexical, and speech cues | yes (files up to 2 min) | no | `interhumanai.upload.inter-2-deep`, enabled per account |
+| `inter-2-deep` | Video, with written reasoning for every window, plus an optional transcript and visual, lexical, and speech cues | yes (files up to 2 min) | no | `interhumanai.upload` |
 
 ### SDK first
 
@@ -81,7 +81,7 @@ Always pass the stream's API version, `"v2"`, explicitly. For uploads, use `uplo
 ### Credentials
 
 - Server-side: pass your API key to the SDK (`accessToken` / `access_token`), or send `Authorization: Bearer <api_key>` over raw HTTP.
-- Scopes: `interhumanai.upload` for Inter-2 and Inter-2 Audio uploads and for job reads, `interhumanai.upload.inter-2-deep` for Inter-2 Deep uploads, and `interhumanai.stream` for the stream.
+- Scopes: `interhumanai.upload` for uploads with all three models and for job reads, and `interhumanai.stream` for the stream.
 - Browsers: never ship the API key. Mint a short-lived client token server-side with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens), and use the token instead. Browser WebSockets send it as the subprotocol pair `access_token, <client_token>`.
 
 See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
