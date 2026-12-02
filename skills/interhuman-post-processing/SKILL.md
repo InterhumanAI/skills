@@ -43,7 +43,7 @@ One endpoint serves three models. Name one in the required `model` field:
 | Python 3.10+ | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `pip install interhumanai` |
 | Any other language, a shell script, or an environment where neither SDK can be installed | [Raw HTTP fallback](#raw-http-fallback) | none |
 
-Use **SDK 4.0.0 or later**. Both SDKs are versioned together.
+Use **SDK 5.1.0 or later**. Both SDKs are versioned together, and 5.1.0 is the first to mint client tokens on `/v2/client_tokens`.
 
 Submit with `upload.submit()`, then read the job with `waitForJob()` / `getJob()` in TypeScript, or `wait_for_job()` / `get_job()` in Python. Do not use `upload.analyze()`.
 
@@ -51,7 +51,7 @@ Submit with `upload.submit()`, then read the job with `waitForJob()` / `getJob()
 
 - Keep the API key server-side, for example in `INTERHUMAN_API_KEY`. Pass it to the SDK as `accessToken` (TypeScript) or `access_token` (Python). Over raw HTTP, send `Authorization: Bearer <api_key>`.
 - The credential needs the **`interhumanai.upload`** scope. It covers submitting with any of the three models and reading jobs back.
-- **Never put the API key in browser code.** For a browser upload, your server mints a short-lived client token with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken({ apiKey, scopes })` / `client.auth.create_client_token(api_key=..., scopes=...)`, which sends the API key in the request body) with only the scopes it needs. Pass `scopes: ["interhumanai.upload"]` explicitly, because the default scope is stream only. It hands just the token to the browser, which passes it as `accessToken`. The key that mints the token must hold every scope the token asks for. The token's `max_video_seconds` budget covers both upload and stream.
+- **Never put the API key in browser code.** For a browser upload, your server mints a short-lived client token with [`POST /v2/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken({ apiKey, scopes })` / `client.auth.create_client_token(api_key=..., scopes=...)`, which sends the API key in the request body) with only the scopes it needs. Pass `scopes: ["interhumanai.upload"]` explicitly, because the default scope is stream only. It hands just the token to the browser, which passes it as `accessToken`. The key that mints the token must hold every scope the token asks for. The token's `max_video_seconds` budget covers both upload and stream.
 
 See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
 
