@@ -69,7 +69,7 @@ npx skills add InterhumanAI/skills -g -a cursor -y
 
 ### SDK first
 
-The skills use the official SDKs, version **4.0.0 or later**, and fall back to raw HTTP or WebSocket only when neither SDK fits:
+The skills use the official SDKs, version **5.1.0 or later**, and fall back to raw HTTP or WebSocket only when neither SDK fits:
 
 | Language | Package | Upload | Stream |
 |----------|---------|--------|--------|
@@ -82,7 +82,7 @@ Always pass the stream's API version, `"v2"`, explicitly. For uploads, use `uplo
 
 - Server-side: pass your API key to the SDK (`accessToken` / `access_token`), or send `Authorization: Bearer <api_key>` over raw HTTP.
 - Scopes: `interhumanai.upload` for uploads with all three models and for job reads, and `interhumanai.stream` for the stream.
-- Browsers: never ship the API key. Mint a short-lived client token server-side with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens), and use the token instead. Browser WebSockets send it as the subprotocol pair `access_token, <client_token>`.
+- Browsers: never ship the API key. Mint a short-lived client token server-side with [`POST /v2/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens), and use the token instead. Revoke one early with `POST /v2/client_tokens/revoke`. Browser WebSockets send it as the subprotocol pair `access_token, <client_token>`.
 
 See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
 

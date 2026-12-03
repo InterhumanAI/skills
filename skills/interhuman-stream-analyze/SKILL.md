@@ -1,6 +1,6 @@
 ---
 name: interhuman-stream-analyze
-description: Analyze live or chunked video or audio in real time over the Interhuman API WebSocket (wss://api.interhuman.ai/v2/stream/analyze) through the official TypeScript (@interhumanai/sdk) or Python (interhumanai) SDK, with apiVersion "v2" passed explicitly. Covers the Inter-2 (video) and Inter-2 Audio (audio, including raw PCM) models. Use for live streams, MediaRecorder chunks, microphone or telephony audio, WebSocket, or /v2/stream/analyze. Returns each JSON event envelope without modification.
+description: Analyze live or chunked video or audio as it arrives over the Interhuman API WebSocket (wss://api.interhuman.ai/v2/stream/analyze) through the official TypeScript (@interhumanai/sdk) or Python (interhumanai) SDK, with apiVersion "v2" passed explicitly. Covers the Inter-2 (video) and Inter-2 Audio (audio, including raw PCM) models. Use for live streams, MediaRecorder chunks, microphone or telephony audio, WebSocket, or /v2/stream/analyze. Returns each JSON event envelope without modification.
 ---
 
 # Interhuman Stream Analyze
@@ -37,13 +37,13 @@ Both models need the `interhumanai.stream` scope and send the same envelope type
 | Python 3.10+ (server-side) | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `pip install interhumanai` |
 | Any other language, or an environment where neither SDK can be installed | [Raw WebSocket fallback](#raw-websocket-fallback) | a WebSocket library |
 
-Use **SDK 4.0.0 or later**. Always open the session with `client.stream({ apiVersion: "v2" })` in TypeScript, or `client.stream(api_version="v2")` in Python. Never leave the API version out.
+Use **SDK 5.1.0 or later**: 5.1.0 is the first to mint client tokens on `/v2/client_tokens`, and older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC). Open the session with `client.stream({ apiVersion: "v2" })` in TypeScript, or `client.stream(api_version="v2")` in Python. `"v2"` is the SDK default; passing it explicitly keeps the code independent of that default.
 
 ## Credentials
 
 - The credential needs the **`interhumanai.stream`** scope, which covers both models.
 - **Server-side** (Node or Python): keep the API key in the environment, for example `INTERHUMAN_API_KEY`, and pass it as `accessToken` / `access_token`.
-- **Browser**: never ship the API key, and never put it in a `NEXT_PUBLIC_`, `VITE_`, or `REACT_APP_` variable. Your backend mints a short-lived, capped client token with [`POST /v1/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken({ apiKey, ... })` / `client.auth.create_client_token(api_key=..., ...)`, which sends the API key in the request body). Mint it with `scopes: ["interhumanai.stream"]`, the default, and caps such as an expiry, a maximum duration, a `max_video_seconds` budget, and `allowed_origins`, then return only the token to the browser. Revoke a token early with `POST /v1/client_tokens/revoke`.
+- **Browser**: never ship the API key, and never put it in a `NEXT_PUBLIC_`, `VITE_`, or `REACT_APP_` variable. Your backend mints a short-lived, capped client token with [`POST /v2/client_tokens`](https://docs.interhuman.ai/api-reference/client-tokens) (SDK: `client.auth.createClientToken({ apiKey, ... })` / `await client.auth.create_client_token(api_key=..., ...)`, which sends the API key in the request body). Mint it with `scopes: ["interhumanai.stream"]`, the default, and caps such as an expiry, a maximum duration, a `max_video_seconds` budget, and `allowed_origins`, then return only the token to the browser. Revoke a token early with `POST /v2/client_tokens/revoke` (SDK: `client.auth.revokeClientToken({ apiKey, token })` / `await client.auth.revoke_client_token(api_key=..., token=...)`).
 - **Transport**: browsers cannot set headers on a WebSocket, so the credential travels as the subprotocol pair `Sec-WebSocket-Protocol: access_token, <credential>`, as in `new WebSocket(url, ["access_token", token])`. The TypeScript SDK does this for you. Server-side clients may send `Authorization: Bearer <credential>` instead, which the Python SDK does.
 
 See [Authentication](https://docs.interhuman.ai/api-reference/authentication) and [Build with the stream endpoint](https://docs.interhuman.ai/how-to/build-with-the-stream-endpoint).
@@ -90,7 +90,7 @@ await stream.waitForSessionReady(); // rejects if the session is refused (e.g. i
 stream.updateConfig({ include: [IncludeFlag.ConversationQualityOverall] });
 
 // Forward each chunk your recorder or pipeline writes, in order, as it arrives.
-// Here ffmpeg stands in for the recorder: it plays a file in real time and writes WebM to stdout.
+// Here ffmpeg stands in for the recorder: it plays a file at its natural pace and writes WebM to stdout.
 const recorder = spawn(
   "ffmpeg",
   [
@@ -116,7 +116,7 @@ Typed handlers are available too, such as `stream.on("signal.detected", (e) => .
 ```typescript
 import { InterhumanClient } from "@interhumanai/sdk";
 
-// Your backend route mints the client token with POST /v1/client_tokens.
+// Your backend route mints the client token with POST /v2/client_tokens.
 const clientToken = await fetch("/api/interhuman/stream-token").then((r) => r.text());
 
 const client = new InterhumanClient({ accessToken: clientToken });
@@ -156,7 +156,7 @@ from interhumanai import IncludeFlag, InterhumanClient, SessionReadyEvent, Unkno
 
 async def forward_recorder(stream, path: str) -> None:
     """Send each chunk the recorder writes, in order, as it arrives; then close gracefully."""
-    # ffmpeg stands in for the recorder: it plays a file in real time and writes WebM to stdout.
+    # ffmpeg stands in for the recorder: it plays a file at its natural pace and writes WebM to stdout.
     recorder = await asyncio.create_subprocess_exec(
         *("ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-i", path),
         *("-c:v", "libvpx", "-deadline", "good", "-cpu-used", "5", "-b:v", "1M"),
@@ -281,7 +281,7 @@ Every server message is a JSON text frame with `type`, `timestamp` (ISO 8601), `
 | `session.ended` | `reason` (`client_shutdown`). This is the last message; the server then closes with code `1000`. |
 | `error` | `code`, `message`, `link` (or `null`), `segment` (or `null`) |
 
-A deployment may send fields beyond the ones listed here. For example, `session.ready` and `session.updated` can carry `goal_dimensions`. Pass them through untouched, and do not depend on them.
+A deployment may send fields beyond the ones listed here. Pass them through untouched, and do not depend on them.
 
 **Signal payloads have no `modality` field**, because the session's `model` names the evidence. Do not read, require, or add `data.modality`.
 
