@@ -43,7 +43,7 @@ One endpoint serves three models. Name one in the required `model` field:
 | Python 3.10+ | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `pip install interhumanai` |
 | Any other language, a shell script, or an environment where neither SDK can be installed | [Raw HTTP fallback](#raw-http-fallback) | none |
 
-Use **SDK 5.1.0 or later**. Both SDKs are versioned together, and 5.1.0 is the first to mint client tokens on `/v2/client_tokens`. Older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC).
+Use **SDK 5.1.0 or later**. Both SDKs are versioned together, and 5.1.0 is the first to mint client tokens on `/v2/client_tokens`. Older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC). Reading an `inter-2-deep` transcript or its cues needs **SDK 6.0.0 or later**: earlier versions expect the old speaker field names, and the Python SDK before 6.0.0 cannot parse such a result.
 
 Submit with `upload.submit()`, then read the job with `waitForJob()` / `getJob()` in TypeScript, or `wait_for_job()` / `get_job()` in Python. Do not use `upload.analyze()`.
 
