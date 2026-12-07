@@ -45,7 +45,7 @@ One endpoint serves three models. Name one in the required `model` field:
 
 Use **SDK 5.1.0 or later**. Both SDKs are versioned together, and 5.1.0 is the first to mint client tokens on `/v2/client_tokens`. Older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC).
 
-Submit with `upload.submit()`, then read the job with `waitForJob()` / `getJob()` in TypeScript, or `wait_for_job()` / `get_job()` in Python. Do not use `upload.analyze()`.
+Submit with `upload.submit()`, then read the job with `waitForJob()` / `getJob()` in TypeScript, or `wait_for_job()` / `get_job()` in Python. Do not use `upload.analyze()`, which SDK 6.0.0 removed.
 
 ## Credentials
 
