@@ -73,10 +73,10 @@ The skills use the official SDKs, version **5.1.0 or later**, and fall back to r
 
 | Language | Package | Upload | Stream |
 |----------|---------|--------|--------|
-| TypeScript / JavaScript | [`@interhumanai/sdk`](https://docs.interhuman.ai/sdk-reference/typescript-sdk) | `client.upload.submit()`, then `waitForJob()` / `getJob()` | `client.stream()` |
-| Python 3.10+ | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `client.upload.submit()`, then `wait_for_job()` / `get_job()` | `client.stream()` |
+| TypeScript / JavaScript | [`@interhumanai/sdk`](https://docs.interhuman.ai/sdk-reference/typescript-sdk) | `client.upload.submit()`, then `waitForJob()` / `getJob()` | `client.stream({ apiVersion: "v2" })` |
+| Python 3.10+ | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `client.upload.submit()`, then `wait_for_job()` / `get_job()` | `client.stream(api_version="v2")` |
 
-`client.stream()` opens `/v2/stream/analyze`; do not pass an API version. For uploads, use `upload.submit()`.
+Always pass the stream's API version, `"v2"`, explicitly. For uploads, use `upload.submit()`, not `upload.analyze()`.
 
 ### Credentials
 

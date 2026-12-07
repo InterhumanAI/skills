@@ -1,6 +1,6 @@
 ---
 name: interhuman-stream-analyze
-description: Analyze live or chunked video or audio as it arrives over the Interhuman API WebSocket (wss://api.interhuman.ai/v2/stream/analyze) through the official TypeScript (@interhumanai/sdk) or Python (interhumanai) SDK. Covers the Inter-2 (video) and Inter-2 Audio (audio, including raw PCM) models. Use for live streams, MediaRecorder chunks, microphone or telephony audio, WebSocket, or /v2/stream/analyze. Returns each JSON event envelope without modification.
+description: Analyze live or chunked video or audio as it arrives over the Interhuman API WebSocket (wss://api.interhuman.ai/v2/stream/analyze) through the official TypeScript (@interhumanai/sdk) or Python (interhumanai) SDK, with apiVersion "v2" passed explicitly. Covers the Inter-2 (video) and Inter-2 Audio (audio, including raw PCM) models. Use for live streams, MediaRecorder chunks, microphone or telephony audio, WebSocket, or /v2/stream/analyze. Returns each JSON event envelope without modification.
 ---
 
 # Interhuman Stream Analyze
@@ -8,7 +8,7 @@ description: Analyze live or chunked video or audio as it arrives over the Inter
 Analyze live media with an Inter-2 model over a WebSocket. You send binary media chunks, and the server sends back typed JSON event envelopes as analysis progresses.
 
 - **Endpoint**: `wss://api.interhuman.ai/v2/stream/analyze`
-- **Client**: the official SDK for the user's environment. Use a raw WebSocket only as a fallback (see [Raw WebSocket fallback](#raw-websocket-fallback)).
+- **Client**: the official SDK for the user's environment, with **`apiVersion: "v2"` passed explicitly**. Use a raw WebSocket only as a fallback (see [Raw WebSocket fallback](#raw-websocket-fallback)).
 
 ## When to Use
 
@@ -37,7 +37,7 @@ Both models need the `interhumanai.stream` scope and send the same envelope type
 | Python 3.10+ (server-side) | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `pip install interhumanai` |
 | Any other language, or an environment where neither SDK can be installed | [Raw WebSocket fallback](#raw-websocket-fallback) | a WebSocket library |
 
-Use **SDK 5.1.0 or later**: 5.1.0 is the first to mint client tokens on `/v2/client_tokens`, and older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC). Open the session with `client.stream()`, which connects to `/v2/stream/analyze`. Do not pass `apiVersion` (TypeScript) or `api_version` (Python): the session needs no API version, and newer SDK versions do not accept the option.
+Use **SDK 5.1.0 or later**: 5.1.0 is the first to mint client tokens on `/v2/client_tokens`, and older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC). Open the session with `client.stream({ apiVersion: "v2" })` in TypeScript, or `client.stream(api_version="v2")` in Python. `"v2"` is the SDK default; passing it explicitly keeps the code independent of that default.
 
 ## Credentials
 
@@ -79,7 +79,7 @@ const client = new InterhumanClient({
   // Node 18/20: webSocket: (url, protocols) => new WebSocket(url, protocols) as any,  (import WebSocket from "ws")
 });
 
-const stream = client.stream(); // pass { model: "inter-2-audio" } for audio alone
+const stream = client.stream({ apiVersion: "v2" }); // always explicit; add model: "inter-2-audio" for audio alone
 
 // Every server envelope, verbatim. The SDK passes the parsed JSON through unchanged.
 stream.on("message", (event) => console.log(JSON.stringify(event)));
@@ -120,7 +120,7 @@ import { InterhumanClient } from "@interhumanai/sdk";
 const clientToken = await fetch("/api/interhuman/stream-token").then((r) => r.text());
 
 const client = new InterhumanClient({ accessToken: clientToken });
-const stream = client.stream();
+const stream = client.stream({ apiVersion: "v2" });
 stream.on("message", (event) => console.log(JSON.stringify(event)));
 
 const media = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
@@ -142,7 +142,7 @@ recorder.start(3000); // one blob every 3 s
 // Later, to stop: recorder.stop(). The handler sends the last blob, then session.close.
 ```
 
-For a microphone alone, request `{ audio: true }`, record `audio/webm;codecs=opus`, and open the session with `client.stream({ model: "inter-2-audio" })`.
+For a microphone alone, request `{ audio: true }`, record `audio/webm;codecs=opus`, and open the session with `client.stream({ apiVersion: "v2", model: "inter-2-audio" })`.
 
 ## Example: Python SDK (server-side)
 
@@ -172,7 +172,7 @@ async def forward_recorder(stream, path: str) -> None:
 
 async def main() -> None:
     client = InterhumanClient(access_token=os.environ["INTERHUMAN_API_KEY"])
-    stream = client.stream()  # pass model="inter-2-audio" for audio alone
+    stream = client.stream(api_version="v2")  # always explicit; add model="inter-2-audio" for audio alone
     sender: asyncio.Task[None] | None = None
 
     async with stream:  # connects; closes on exit
@@ -198,7 +198,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-For raw PCM on Inter-2 Audio, open `client.stream(model=StreamModel.INTER_2_AUDIO)`. Send `audio_format` in the same config as the `include` you want, because each config replaces `include`: `await stream.update_config(include=[IncludeFlag.CONVERSATION_QUALITY_OVERALL], audio_format=RawAudioFormat(encoding="pcm_s16le", sample_rate=16000, channels=1))`. Then wait for `session.updated`. Then send samples with `await stream.send_audio(frame)`. `StreamModel` and `RawAudioFormat` are exported by `interhumanai`.
+For raw PCM on Inter-2 Audio, open `client.stream(api_version="v2", model=StreamModel.INTER_2_AUDIO)`. Send `audio_format` in the same config as the `include` you want, because each config replaces `include`: `await stream.update_config(include=[IncludeFlag.CONVERSATION_QUALITY_OVERALL], audio_format=RawAudioFormat(encoding="pcm_s16le", sample_rate=16000, channels=1))`. Then wait for `session.updated`. Then send samples with `await stream.send_audio(frame)`. `StreamModel` and `RawAudioFormat` are exported by `interhumanai`.
 
 The Python SDK yields pydantic models. `model_dump(mode="json", exclude_unset=True)` keeps the fields the server sent that this SDK version models, including explicit `null`s. Without it, events would gain `null` fields that the API never sent. Event types this SDK version does not know arrive as `UnknownEvent`, with the original envelope in `.raw`. A field the SDK does not model is dropped, and a value outside its enums ends the iteration with an `InterhumanError`. When every field must pass through, use the raw WebSocket fallback.
 
