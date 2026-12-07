@@ -37,7 +37,7 @@ Both models need the `interhumanai.stream` scope and send the same envelope type
 | Python 3.10+ (server-side) | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `pip install interhumanai` |
 | Any other language, or an environment where neither SDK can be installed | [Raw WebSocket fallback](#raw-websocket-fallback) | a WebSocket library |
 
-Use **SDK 5.1.0 or later**: 5.1.0 is the first to mint client tokens on `/v2/client_tokens`, and older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC). Open the session with `client.stream()`, which connects to `/v2/stream/analyze`. Do not pass `apiVersion` (TypeScript) or `api_version` (Python): SDK 6.0.0 and later do not accept the option.
+Use **SDK 5.1.0 or later**: 5.1.0 is the first to mint client tokens on `/v2/client_tokens`, and older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC). Open the session with `client.stream()`, which connects to `/v2/stream/analyze`. Do not pass `apiVersion` (TypeScript) or `api_version` (Python): the session needs no API version, and newer SDK versions do not accept the option.
 
 ## Credentials
 
