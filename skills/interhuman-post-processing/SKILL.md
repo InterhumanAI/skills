@@ -22,7 +22,7 @@ Do NOT use this skill for:
 
 ## Choose the Model
 
-One endpoint serves three models. Name one in the required `model` field:
+One endpoint serves three models. Name one in the `model` field. The field is optional and defaults to `inter-2`, but name the model you mean so the request says what it expects:
 
 | Model | Reads | Accepts | Max length | Scope |
 |-------|-------|---------|------------|-------|
@@ -43,7 +43,7 @@ One endpoint serves three models. Name one in the required `model` field:
 | Python 3.10+ | [`interhumanai`](https://docs.interhuman.ai/sdk-reference/python-sdk) | `pip install interhumanai` |
 | Any other language, a shell script, or an environment where neither SDK can be installed | [Raw HTTP fallback](#raw-http-fallback) | none |
 
-Use **SDK 5.1.0 or later**. Both SDKs are versioned together, and 5.1.0 is the first to mint client tokens on `/v2/client_tokens`. Older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC).
+Use **SDK 5.1.0 or later**. Both SDKs are versioned together, and 5.1.0 is the first to mint client tokens on `/v2/client_tokens`. Older SDKs mint on deprecated routes that stop working after 2027-03-31 (UTC). Reading an `inter-2-deep` transcript or its cues needs **SDK 6.0.0 or later**: earlier versions expect the old speaker field names, and the Python SDK before 6.0.0 cannot parse such a result.
 
 Submit with `upload.submit()`, then read the job with `waitForJob()` / `getJob()` in TypeScript, or `wait_for_job()` / `get_job()` in Python. Do not use `upload.analyze()`.
 
@@ -72,7 +72,7 @@ Validation runs at submit, so these problems fail the submit request itself with
 | Field | Required | Values |
 |-------|----------|--------|
 | `file` | yes | The media file |
-| `model` | yes | `inter-2`, `inter-2-audio`, or `inter-2-deep`. An unknown value is rejected with `ih4005`. |
+| `model` | no | `inter-2` (the default), `inter-2-audio`, or `inter-2-deep`. An unknown value is rejected with `ih4005`. |
 | `wait_seconds` | no | `0`–`120`, default `0`. Holds the request open up to this long, waiting for the job to finish. A value above the bound is rejected with `ih4005`. Leave it at `0` for `inter-2-deep`. |
 | `include[]` | no, repeatable | `signals`, `conversation_quality_overall`, `conversation_quality_timeline` on any model. `transcript`, `visual_cues`, `lexical_cues`, and `speech_cues` on `inter-2-deep` only. |
 | `language` | no | `inter-2-deep` only: the spoken language as a two- or three-letter ISO 639 code, such as `en`. Send it whenever you know the language; without it, the language is detected, which is best-effort. |
@@ -87,7 +87,7 @@ And these headers:
 Here is what each `include[]` flag adds to `job.result`. Each section is absent unless its flag was sent:
 - `signals` adds `result.signals`: every window's signals in one chronological list, with same-type signals in adjacent windows merged into one span. It is an empty list when nothing was detected.
 - `conversation_quality_overall` and `conversation_quality_timeline` add `result.conversation_quality.overall` and `.timeline`.
-- `transcript` adds `result.transcript`: every spoken word with its times and speaker, and who spoke when (`segments`).
+- `transcript` adds `result.transcript`: every spoken word with its times and speaker, who spoke when (`segments`), and the roster of voices in the file (`speakers`).
 - `visual_cues`, `lexical_cues`, and `speech_cues` add timestamped cue lists under the same names: behaviors seen on camera, features of how the words were chosen, and changes in how a speaker sounds.
 
 A deployment that does not serve a requested Deep section refuses the submit with `503` `ih1003`. Retrying will not help, so drop that flag.
@@ -401,7 +401,7 @@ Both routes return the same **job envelope** for every model:
 | `result` | when `completed` | The analysis (below) |
 | `error` | when `failed` | Standard error body: `error_id`, `message`, `correlation_id`, `link` |
 
-Optional fields and sections are omitted when they do not apply, rather than sent as `null`. The exceptions are the five reasoning sections and the `speaker` / `speaker_role` fields, which can be an explicit `null`.
+Optional fields and sections are omitted when they do not apply, rather than sent as `null`. The exceptions are the five reasoning sections and the `speaker_id` / `speaker_role` fields, which can be an explicit `null`.
 
 `result` contains:
 - `duration_seconds`, `window_seconds`
@@ -410,10 +410,12 @@ Optional fields and sections are omitted when they do not apply, rather than sen
 - `signals[]`, only with `include[]=signals`. This is the merged whole-file list. Do not rebuild it by concatenating `windows[].signals[]`, because that gives one entry per window instead of merged spans.
 - `conversation_quality`, only with a CQI flag. It has `overall` and/or `timeline`: `quality_index`, `clarity`, `authority`, `energy`, `rapport`, and `learning`, each 0–100. A requested section is present even when nothing was detected, with every dimension at the neutral 50.
 - `inter-2-deep` only, each when its flag was sent. Read `status` first: `completed` or `failed` with `error`.
-  - `transcript`: `language`, `language_source` (`requested` or `detected`), `language_probability`, `speaker_roles_status` (`mapped`, `unmapped`, `no_face`, or `failed`; treat an unknown value as `unmapped`), `word_timing`, `words[]` (`text`, `start`, `end`, `speaker`, `speaker_role`), and `segments[]` (`speaker`, `start`, `end`, `speaker_role`). `speaker_role` is `fg_speaker` (on camera), `bg_speaker` (off camera), or `null`.
-  - `visual_cues.cues[]`: `label`, `start`, `end`, `description`, `visible_participant` (`P1`, `P2`, ...), `context_speaker`.
-  - `lexical_cues.cues[]`: `label` (such as `hedge` or `false start`), `start`, `end`, `quote`, `core_quote`, `description`, `speaker`, `speaker_role`, `word_start`, `word_end`.
-  - `speech_cues.cues[]`: `label`, `feature` (such as `speech_rate`, `pitch_level`, or `interruption`), `start`, `end`, `value`, `z`, `description`, `quote`, `speaker`, `speaker_role`, `word_start`, `word_end`.
+  - `transcript`: `language`, `language_source` (`requested` or `detected`), `language_probability`, `speaker_roles_status` (`mapped`, `unmapped`, `no_face`, or `failed`; treat an unknown value as `unmapped`), `speakers[]` (`speaker_id`, `speaker_role`), `word_timing`, `words[]` (`text`, `start`, `end`, `speaker_id`, `speaker_role`), and `segments[]` (`speaker_id`, `start`, `end`, `speaker_role`). `speaker_role` is `fg_speaker` (on camera), `bg_speaker` (off camera), or `null`.
+  - `speaker_id` names one voice in every section: the transcript and all three cue lists. `transcript.speakers` lists every voice with its role, and is there when you asked for `transcript`. When `speaker_roles_status` is `mapped` and each role is held by one voice, 0 is the off-camera voice and 1 is the person on camera, and any other voice is 2 or higher. Otherwise the numbers only tell the voices apart, so read `speaker_role` to know who a speaker is.
+  - `visual_cues.cues[]`: `label`, `start`, `end`, `description`, `body_id` (`P1`, `P2`, ...: the person seen), and `speaker_id` and `speaker_role` (the voice that was speaking at that moment, or `null` in silence). The person seen is often listening, so a cue on `P1` can carry the off-camera speaker's `speaker_id`.
+  - `lexical_cues.cues[]`: `label` (such as `hedge` or `false start`), `start`, `end`, `quote`, `core_quote`, `description`, `speaker_id`, `speaker_role`, `word_start`, `word_end`.
+  - `speech_cues.cues[]`: `label`, `feature` (such as `speech_rate`, `pitch_level`, or `interruption`), `start`, `end`, `value`, `z`, `description`, `quote`, `speaker_id`, `speaker_role`, `word_start`, `word_end`.
+  - Earlier results named these fields `speaker`, `visible_participant`, and `context_speaker`. Those names are no longer returned: read `speaker_id`, `body_id`, and a visual cue's `speaker_role`.
   - Cue labels and features are open vocabularies, so treat an unknown value as data and do not reject it.
 
 Each signal has these fields, and no `modality`:

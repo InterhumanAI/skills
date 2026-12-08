@@ -88,7 +88,7 @@ See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
 
 ### Upload jobs
 
-- `multipart/form-data` with `file` and `model` (required), plus optional `wait_seconds` (0–120) and `include[]`. Every model takes `signals`, `conversation_quality_overall`, and `conversation_quality_timeline`. Inter-2 Deep also takes `transcript`, `visual_cues`, `lexical_cues`, `speech_cues`, and a `language` field.
+- `multipart/form-data` with `file` (required), plus optional `model` (defaults to `inter-2`), `wait_seconds` (0–120) and `include[]`. Every model takes `signals`, `conversation_quality_overall`, and `conversation_quality_timeline`. Inter-2 Deep also takes `transcript`, `visual_cues`, `lexical_cues`, `speech_cues`, and a `language` field.
 - Send an `Idempotency-Key` with every submit. Retry a lost answer, `500` `ih1001`, `503`, `409` `ih4024`, and `429` `ih3001`/`ih3002` after `Retry-After`, with the same key.
 - Files run from 3 s to 30 min (2 min for Inter-2 Deep), and are at most 100 MB.
 - The submit answers `202` with a pending job, or `200` with a terminal one when `wait_seconds` sufficed. A terminal job is either `completed` (with `result`) or `failed` (with `error`).
