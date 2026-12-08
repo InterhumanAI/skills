@@ -22,7 +22,7 @@ Do NOT use this skill for:
 
 ## Choose the Model
 
-One endpoint serves three models. Name one in the required `model` field:
+One endpoint serves three models. Name one in the `model` field. The field is optional and defaults to `inter-2`, but name the model you mean so the request says what it expects:
 
 | Model | Reads | Accepts | Max length | Scope |
 |-------|-------|---------|------------|-------|
@@ -72,7 +72,7 @@ Validation runs at submit, so these problems fail the submit request itself with
 | Field | Required | Values |
 |-------|----------|--------|
 | `file` | yes | The media file |
-| `model` | yes | `inter-2`, `inter-2-audio`, or `inter-2-deep`. An unknown value is rejected with `ih4005`. |
+| `model` | no | `inter-2` (the default), `inter-2-audio`, or `inter-2-deep`. An unknown value is rejected with `ih4005`. |
 | `wait_seconds` | no | `0`–`120`, default `0`. Holds the request open up to this long, waiting for the job to finish. A value above the bound is rejected with `ih4005`. Leave it at `0` for `inter-2-deep`. |
 | `include[]` | no, repeatable | `signals`, `conversation_quality_overall`, `conversation_quality_timeline` on any model. `transcript`, `visual_cues`, `lexical_cues`, and `speech_cues` on `inter-2-deep` only. |
 | `language` | no | `inter-2-deep` only: the spoken language as a two- or three-letter ISO 639 code, such as `en`. Send it whenever you know the language; without it, the language is detected, which is best-effort. |
