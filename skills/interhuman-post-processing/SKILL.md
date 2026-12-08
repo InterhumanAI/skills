@@ -58,8 +58,8 @@ See [Authentication](https://docs.interhuman.ai/api-reference/authentication).
 ## Input Requirements
 
 For every model:
-- **Length**: at least 3 seconds of media (`ih4007`), and at most 30 minutes, or 2 minutes for `inter-2-deep` (`ih4004`). A deployment can set lower limits.
-- **Size**: at most 100 MB (`413` `ih4003`). A deployment can set a lower limit.
+- **Length**: at least 3 seconds of media (`ih4007`), and at most 30 minutes, or 2 minutes for `inter-2-deep` (`ih4004`).
+- **Size**: at most 100 MB (`413` `ih4003`).
 - **Tracks**: the track the model reads must be there. A file without audio is refused with `ih5008`. A video model's file without video is refused with `ih5001`, and an empty file with `ih4001`. A container the model does not read is refused with `ih4002`.
 - **Content**: real picture and real sound. A black screen or a silent track passes validation but gives meaningless results.
 
