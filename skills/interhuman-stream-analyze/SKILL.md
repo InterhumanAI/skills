@@ -200,7 +200,7 @@ asyncio.run(main())
 
 For raw PCM on Inter-2 Audio, open `client.stream(api_version="v2", model=StreamModel.INTER_2_AUDIO)`. Send `audio_format` in the same config as the `include` you want, because each config replaces `include`: `await stream.update_config(include=[IncludeFlag.CONVERSATION_QUALITY_OVERALL], audio_format=RawAudioFormat(encoding="pcm_s16le", sample_rate=16000, channels=1))`. Then wait for `session.updated`. Then send samples with `await stream.send_audio(frame)`. `StreamModel` and `RawAudioFormat` are exported by `interhumanai`.
 
-The Python SDK yields pydantic models. `model_dump(mode="json", exclude_unset=True)` keeps the fields the server sent that this SDK version models, including explicit `null`s. Without it, signal events would gain a `modality: null` that the API never sends. Event types this SDK version does not know arrive as `UnknownEvent`, with the original envelope in `.raw`. A field the SDK does not model is dropped, and a value outside its enums ends the iteration with an `InterhumanError`. When every field must pass through, use the raw WebSocket fallback.
+The Python SDK yields pydantic models. `model_dump(mode="json", exclude_unset=True)` keeps the fields the server sent that this SDK version models, including explicit `null`s. Without it, events would gain `null` fields that the API never sent. Event types this SDK version does not know arrive as `UnknownEvent`, with the original envelope in `.raw`. A field the SDK does not model is dropped, and a value outside its enums ends the iteration with an `InterhumanError`. When every field must pass through, use the raw WebSocket fallback.
 
 ## Raw WebSocket Fallback
 
