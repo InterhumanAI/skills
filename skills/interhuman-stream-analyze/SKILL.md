@@ -50,7 +50,7 @@ See [Authentication](https://docs.interhuman.ai/api-reference/authentication) an
 
 ## Session Lifecycle
 
-1. **Connect** to `/v2/stream/analyze`, optionally with `?model=inter-2-audio`. An invalid model is refused with `ih4005` and close `1008`. A credential that fails at connect is refused before the WebSocket opens: HTTP `403` on the upgrade, with no `error` envelope.
+1. **Connect** to `/v2/stream/analyze`, optionally with `?model=inter-2-audio`. An invalid model is refused with `ih4005` and close `1008`. A credential that fails at connect is refused right after the connection opens, with an `error` envelope and close `4001` (`4029` when throttled).
 2. **Wait for `session.ready`** before sending media. It carries the session limits: `session_idle_timeout_seconds`, `session_max_duration_seconds`, `min_segment_size_bytes`, `max_segment_size_bytes`, and `max_segment_duration_seconds`. It also carries `supported_session_config_options`: the `include` flags and the `model` values this credential may select. A session refused after the handshake gets an `error` envelope and a close **without** `session.ready`. For example, `ih1002` or `ih1003` with close `1013` means no backend can take the session now. Nothing is analyzed or billed, so reconnect after a wait. The SDKs' `waitForSessionReady()` / `wait_for_session_ready()` reject or raise in that case.
 3. **Configure (optional)** with a JSON text frame. The server acknowledges it with `session.updated`:
    ```json
@@ -313,7 +313,8 @@ Errors arrive as `error` envelopes (`data.code`, `data.message`, `data.link`, `d
 | `ih1001`, `ih1002` | A notice about one analysis window | Keep sending; later windows are analyzed as usual |
 | `ih2003` (close `4003`) | Closed at connect | The credential lacks `interhumanai.stream`. On a later config frame it is a notice, and the session keeps its current model. |
 | `ih2013` (close `4003`) | Closed | The browser `Origin` is not in the client token's `allowed_origins` |
-| `ih2014` (close `4001`) | Closed | The client token was revoked during the session. Mint a new one. |
+| `ih2001`, `ih2002`, `ih2010`, `ih2011`, `ih2014`, `ih2015` (close `4001`) | Closed at connect | The credential is invalid, missing, expired, or revoked. Fix it, or mint a new client token, before reconnecting. `ih2014` also closes a running session whose client token was revoked. |
+| `ih3001` (close `4029`) | Closed at connect | Too many failed credentials from your address. The message says how many seconds to wait. |
 | `ih3002`, `ih3003`, `ih3006` (close `4029`) | Closed | Too many sessions, quota used up, or the client token's video budget used up |
 | `ih4005` (close `1008`) | Closed | Invalid `model`. Use `inter-2` or `inter-2-audio`. |
 | `ih4006` (close `1007`) | Closed | A config frame is not well-formed JSON |
@@ -328,7 +329,7 @@ Errors arrive as `error` envelopes (`data.code`, `data.message`, `data.link`, `d
 | `ih6010` (close `1008`) | Closed | The stream is not advancing. Send the header first, then chunks that end on a media-unit boundary. |
 | `ih6009` | A notice | Media sent after `session.close`. Stop sending, and read until `session.ended`. |
 
-A credential that fails at connect (invalid, expired, or revoked) is refused with HTTP `403` on the upgrade, with no `error` envelope and no close code. The same `403` also means `ih3001`: too many failed credentials from your address. So back off rather than reconnecting at once. A refusal right after the connection opens, such as `ih1003`, `ih4005`, or `ih2003`, arrives as an `error` envelope followed by its close code, with either way of sending the credential. If a connection keeps failing before `session.ready`, check the `model`, the token's scopes, and its `allowed_origins`. See [Error handling](https://docs.interhuman.ai/api-reference/error-handling).
+Every refusal at connect arrives right after the connection opens, as an `error` envelope followed by its close code, with either way of sending the credential: a credential that fails (invalid, expired, or revoked) closes with `4001`, too many failed credentials from your address (`ih3001`) with `4029`, and `ih1003`, `ih4005`, or `ih2003` with the codes above. The close reason carries the envelope's message, shortened if it is long. Back off after `ih3001` rather than reconnecting at once. If a connection keeps failing before `session.ready`, check the `model`, the token's scopes, and its `allowed_origins`. See [Error handling](https://docs.interhuman.ai/api-reference/error-handling).
 
 ## Output Rules
 
